@@ -1,0 +1,3 @@
+# services/mail/requirements.txt
+aiosmtpd==1.4.4
+requests==2.31.0

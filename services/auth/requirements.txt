@@ -1,0 +1,4 @@
+# services/auth/requirements.txt
+Flask==3.0.0
+PyJWT==2.8.0
+Werkzeug==3.0.1
