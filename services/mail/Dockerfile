@@ -8,11 +8,9 @@ RUN apt-get update && apt-get install -y libzbar0 && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY smtp_server.py /app/smtp_server.py
 COPY ace_bot.py /app/ace_bot.py
 
 EXPOSE 1025
-EXPOSE 1026
 
-# smtp_server.py теперь запускает и Flask (1026), и asyncio SMTP (1025)
-CMD ["python", "smtp_server.py"]
+# ace_bot.py запускает и SMTP сервер (1025), и бота для обработки писем
+CMD ["python", "ace_bot.py"]
