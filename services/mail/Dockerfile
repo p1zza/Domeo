@@ -10,7 +10,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY ace_bot.py /app/ace_bot.py
 
-EXPOSE 1025
+EXPOSE 1025 5006
 
-# ace_bot.py запускает и SMTP сервер (1025), и бота для обработки писем
+# Запускаем SMTP сервер и веб-интерфейс
 CMD ["python", "ace_bot.py"]
