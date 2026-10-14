@@ -116,12 +116,30 @@ def register():
 
 @app.route('/login', methods=['POST'])
 def login():
-    username = request.form.get('username', '')
-    password = request.form.get('password', '')
+    # Поддержка и form-data, и JSON
+    if request.is_json:
+        data = request.get_json()
+        username = data.get('username', '')
+        password = data.get('password', '')
+    else:
+        username = request.form.get('username', '')
+        password = request.form.get('password', '')
+    
+    if not username or not password:
+        return render_template_string(INDEX_HTML, active='auth', error="Username and password required")
+    
     if username in users_db and users_db[username]['password'] == password:
         payload = {'username': username, 'role': users_db[username]['role']}
         token = jwt.encode(payload, SECRET_KEY, algorithm='HS256')
+        # Если запрос JSON (от API), возвращаем JSON
+        if request.is_json:
+            return jsonify({'success': True, 'token': token, 'username': username})
         return render_template_string(SUCCESS_HTML, active='auth', token=token)
+    
+    # Если запрос JSON (от API), возвращаем JSON с ошибкой
+    if request.is_json:
+        return jsonify({'success': False, 'error': 'Invalid credentials'}), 401
+    
     return render_template_string(INDEX_HTML, active='auth', error="Invalid credentials")
 
 @app.route('/verify', methods=['POST'])
