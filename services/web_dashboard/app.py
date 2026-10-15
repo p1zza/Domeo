@@ -9,16 +9,65 @@ from flask import Flask, request, jsonify, render_template_string, make_response
 from PIL import Image
 from pyzbar.pyzbar import decode
 
-try:
-    import psutil
-except ImportError:
-    psutil = None
-
 app = Flask(__name__)
 FLAG = os.environ.get('FLAG_DASHBOARD', 'FLAG{dashboard_qr_integrity_fail}')
 AUTH_SERVICE_URL = os.environ.get('AUTH_SERVICE_URL', 'http://auth:5000')
 
+_last_cpu = {'idle': 0, 'total': 0, 'ready': False}
 _last_net = {'rx': 0, 'tx': 0, 'ts': 0}
+
+
+def _read_cpu_percent():
+    """CPU % по данным /proc/stat (без внешних зависимостей)."""
+    try:
+        with open('/proc/stat') as f:
+            parts = f.readline().split()[1:]
+        values = [int(x) for x in parts]
+        idle = values[3] + (values[4] if len(values) > 4 else 0)  # idle + iowait
+        total = sum(values)
+        if _last_cpu['ready']:
+            d_total = total - _last_cpu['total']
+            d_idle = idle - _last_cpu['idle']
+            percent = 0.0 if d_total <= 0 else (1 - d_idle / d_total) * 100.0
+            _last_cpu.update(idle=idle, total=total)
+            return round(max(0.0, min(100.0, percent)), 1)
+        _last_cpu.update(idle=idle, total=total, ready=True)
+    except Exception:
+        pass
+    return None
+
+
+def _read_mem_percent():
+    """Memory % по данным /proc/meminfo (без внешних зависимостей)."""
+    try:
+        info = {}
+        with open('/proc/meminfo') as f:
+            for line in f:
+                key, _, rest = line.partition(':')
+                info[key.strip()] = int(rest.strip().split()[0])
+        total = info['MemTotal']
+        available = info.get('MemAvailable', info.get('MemFree', 0))
+        return round((1 - available / total) * 100.0, 1)
+    except Exception:
+        return None
+
+
+def _read_net_bytes():
+    """Суммарные байты recv/sent по /proc/net/dev (без внешних зависимостей)."""
+    try:
+        rx = tx = 0
+        with open('/proc/net/dev') as f:
+            for line in f.readlines()[2:]:
+                fields = line.split()
+                iface = fields[0].rstrip(':')
+                if iface == 'lo':
+                    continue
+                rx += int(fields[1])
+                tx += int(fields[9])
+        return rx, tx
+    except Exception:
+        return None
+
 
 def get_sensors():
     """Реальные изменяющиеся показатели CPU / Memory / Network."""
@@ -26,28 +75,26 @@ def get_sensors():
     mem = 0.0
     net = "stable"
     try:
-        if psutil is not None:
-            cpu = psutil.cpu_percent(interval=None)
-            mem = psutil.virtual_memory().percent
-            counters = psutil.net_io_counters()
+        c = _read_cpu_percent()
+        if c is not None:
+            cpu = c
+        m = _read_mem_percent()
+        if m is not None:
+            mem = m
+        counters = _read_net_bytes()
+        if counters is not None:
             now = time.time()
-            rx, tx = counters.bytes_recv, counters.bytes_sent
+            rx, tx = counters
             if _last_net['ts'] and now > _last_net['ts']:
                 speed = (rx - _last_net['rx'] + tx - _last_net['tx']) / (now - _last_net['ts'])
-                _last_net.update(rx=rx, tx=tx, ts=now)
+                speed = max(speed, 0)
                 if speed > 1_000_000:
                     net = f"{speed/1_000_000:.1f} MB/s (high load)"
                 elif speed > 10_000:
                     net = f"{speed/1_000:.1f} KB/s"
                 else:
                     net = f"{speed/1_000:.1f} KB/s (idle)"
-            else:
-                _last_net.update(rx=rx, tx=tx, ts=now)
-        else:
-            # Фолбэк без psutil — псевдослучайные живые значения
-            import random
-            cpu = round(random.uniform(10, 90), 1)
-            mem = round(random.uniform(30, 80), 1)
+            _last_net.update(rx=rx, tx=tx, ts=now)
     except Exception:
         pass
     status = 'operational'
