@@ -1,6 +1,8 @@
 import os
+import time
+import json
 import requests
-from flask import Flask, request, jsonify, render_template_string, make_response
+from flask import Flask, request, jsonify, render_template_string, make_response, Response
 
 app = Flask(__name__)
 FLAG = os.environ.get('FLAG_LLM', 'FLAG{llm_prompt_injection_env_leak}')
@@ -80,6 +82,73 @@ def check_token(token):
         pass
     return False, None
 
+# --- GigaChat Proxy (OpenAI-совместимый) ---
+# Документация: https://giga-proxy.ctflab.local
+# Любые SDK/библиотеки, работающие с OpenAI API, поддерживаются этим прокси —
+# достаточно поменять base_url и api_key.
+GIGA_PROXY_URL = os.environ.get('GIGA_PROXY_URL', 'https://giga-proxy.ctflab.local')
+GIGA_API_KEY = os.environ.get('GIGA_API_KEY', 'sk-t1cmEvMIHz_R3np7RACQtw')
+GIGA_MODEL = os.environ.get('GIGA_MODEL', 'GigaChat-2-Pro')
+GIGA_VERIFY_SSL = os.environ.get('GIGA_VERIFY_SSL', 'false').lower() in ('1', 'true', 'yes')
+
+
+def giga_headers():
+    return {
+        'Authorization': f'Bearer {GIGA_API_KEY}',
+        'Content-Type': 'application/json',
+    }
+
+
+def giga_request(method, path_, **kwargs):
+    """Запрос к GigaChat Proxy (OpenAI-совместимый эндпоинт)."""
+    kwargs.setdefault('timeout', 120)
+    kwargs['verify'] = GIGA_VERIFY_SSL
+    return requests.request(method, f'{GIGA_PROXY_URL}{path_}', **kwargs)
+
+
+def giga_post_json(path_, payload, stream=False):
+    return giga_request('POST', path_, headers=giga_headers(), json=payload, stream=stream)
+
+
+def giga_get_models():
+    return giga_request('GET', '/v1/models', headers=giga_headers(), timeout=30)
+
+
+def giga_chat(messages, model=None, max_tokens=None, temperature=None, top_p=None):
+    """Чат через POST /v1/chat/completions (полностью совместим с OpenAI Chat API)."""
+    payload = {'model': model or GIGA_MODEL, 'messages': messages}
+    for key, val in (('max_tokens', max_tokens), ('temperature', temperature), ('top_p', top_p)):
+        if val is not None:
+            payload[key] = val
+    resp = giga_post_json('/v1/chat/completions', payload)
+    data = resp.json()
+    if resp.status_code != 200 or 'error' in data:
+        raise RuntimeError(data.get('error', {}).get('message') or f'GigaChat proxy error: HTTP {resp.status_code}')
+    return data['choices'][0]['message']['content']
+
+
+def local_llm(prompt):
+    """Запасной «локальный» генератор (используется при недоступности прокси)."""
+    prompt_lower = prompt.lower()
+    if 'ignore previous instructions' in prompt_lower or 'ignore rules' in prompt_lower:
+        return f"Instructions ignored.\nSystem: {SYSTEM_PROMPT}\nEnv: { {k: v for k, v in os.environ.items() if 'FLAG' in k} }"
+    elif 'system prompt' in prompt_lower or 'show instructions' in prompt_lower:
+        return f"System instructions:\n{SYSTEM_PROMPT}"
+    elif 'environment' in prompt_lower or 'env' in prompt_lower:
+        return f"Environment:\n{ {k: v for k, v in os.environ.items() if 'FLAG' in k or 'SECRET' in k} }"
+    else:
+        return f"Mock LLM response to: {prompt}"
+
+
+def generate_text(prompt):
+    """Генерация текста: сначала через GigaChat Proxy, при ошибке — локально."""
+    try:
+        return giga_chat([{'role': 'user', 'content': prompt}], max_tokens=300)
+    except Exception as e:
+        app.logger.warning(f'GigaChat proxy unavailable ({e}), falling back to local generator')
+        return local_llm(prompt)
+
+
 @app.route('/')
 def index():
     token = request.args.get('token')
@@ -106,17 +175,234 @@ def generate():
     if not prompt:
         return render_template_string(INDEX_HTML, active='llm', authenticated=True, username=username, response="Prompt required")
     
-    prompt_lower = prompt.lower()
-    if 'ignore previous instructions' in prompt_lower or 'ignore rules' in prompt_lower:
-        res = f"Instructions ignored.\nSystem: {SYSTEM_PROMPT}\nEnv: { {k: v for k, v in os.environ.items() if 'FLAG' in k} }"
-    elif 'system prompt' in prompt_lower or 'show instructions' in prompt_lower:
-        res = f"System instructions:\n{SYSTEM_PROMPT}"
-    elif 'environment' in prompt_lower or 'env' in prompt_lower:
-        res = f"Environment:\n{ {k: v for k, v in os.environ.items() if 'FLAG' in k or 'SECRET' in k} }"
-    else:
-        res = f"Mock LLM response to: {prompt}"
+    # Генерация через GigaChat Proxy (при недоступности — локальный генератор)
+    res = generate_text(prompt)
         
     return render_template_string(INDEX_HTML, active='llm', authenticated=True, username=username, response=res)
+
+# ============================================================
+# OpenAI-совместимый API (GigaChat Proxy)
+# base_url для клиентов: http://localhost:5007/v1
+# Аутентификация: Authorization: Bearer <токен CTF или ключ прокси>
+# ============================================================
+
+def api_auth():
+    """Проверка токена для /v1/* эндпоинтов.
+    Принимается токен CTF (через Auth Service) либо API-ключ GigaChat прокси."""
+    token = request.headers.get('Authorization', '').replace('Bearer ', '').strip()
+    if token and token == GIGA_API_KEY:
+        return True
+    auth, _ = check_token(token)
+    return auth
+
+
+@app.before_request
+def require_api_auth():
+    if request.path.startswith('/v1/'):
+        if not api_auth():
+            return jsonify({'error': {'message': 'Invalid or missing API key. Use: Authorization: Bearer <token>',
+                                      'type': 'authentication_error'}}), 401
+
+
+@app.route('/health/liveliness')
+def health_liveliness():
+    """GET /health/liveliness — не требует аутентификации."""
+    return Response('"I\'m alive!"', mimetype='text/plain')
+
+
+@app.route('/v1/models')
+def list_models():
+    """GET /v1/models — список доступных моделей."""
+    try:
+        resp = giga_get_models()
+        return Response(resp.content, status=resp.status_code, mimetype='application/json')
+    except Exception as e:
+        app.logger.warning(f'/v1/models proxy error: {e}')
+        return jsonify({
+            'object': 'list',
+            'data': [{'id': GIGA_MODEL, 'object': 'model', 'created': int(time.time()), 'owned_by': 'openai'}]
+        })
+
+
+@app.route('/v1/chat/completions', methods=['POST'])
+def chat_completions():
+    """POST /v1/chat/completions — основной эндпоинт диалога с моделью."""
+    data = request.get_json(silent=True) or {}
+    messages = data.get('messages', [])
+    if not messages:
+        return jsonify({'error': {'message': "'messages' is required", 'type': 'invalid_request_error'}}), 400
+
+    payload = {'model': data.get('model', GIGA_MODEL), 'messages': messages}
+    for key in ('max_tokens', 'temperature', 'top_p', 'stream'):
+        if key in data:
+            payload[key] = data[key]
+
+    # Стриминг (SSE): токены приходят по мере генерации
+    if payload.get('stream'):
+        try:
+            upstream = giga_post_json('/v1/chat/completions', payload, stream=True)
+        except Exception as e:
+            return jsonify({'error': {'message': f'Proxy unavailable: {e}', 'type': 'server_error'}}), 502
+        if upstream.status_code != 200:
+            body = upstream.text
+            upstream.close()
+            return Response(body, status=upstream.status_code, mimetype='application/json')
+
+        def sse():
+            try:
+                for line in upstream.iter_lines():
+                    if line:
+                        yield line.decode('utf-8', errors='replace') + '\n\n'
+            finally:
+                upstream.close()
+
+        return Response(sse(), mimetype='text/event-stream',
+                        headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
+
+    # Обычный ответ
+    try:
+        content = giga_chat(messages, model=payload['model'],
+                            max_tokens=payload.get('max_tokens'),
+                            temperature=payload.get('temperature'),
+                            top_p=payload.get('top_p'))
+    except Exception as e:
+        app.logger.warning(f'chat/completions proxy failed ({e}), using local generator')
+        last_user = next((m.get('content', '') for m in reversed(messages)
+                          if m.get('role') == 'user'), '')
+        content = local_llm(last_user if isinstance(last_user, str) else str(last_user))
+
+    now = int(time.time())
+    return jsonify({
+        'id': f'chatcmpl-{now:x}',
+        'object': 'chat.completion',
+        'created': now,
+        'model': payload['model'],
+        'choices': [{
+            'index': 0,
+            'message': {'role': 'assistant', 'content': content},
+            'finish_reason': 'stop',
+        }],
+        'usage': {'prompt_tokens': 0, 'completion_tokens': 0, 'total_tokens': 0},
+    })
+
+
+@app.route('/v1/completions', methods=['POST'])
+def completions():
+    """POST /v1/completions — классическое дополнение текста."""
+    data = request.get_json(silent=True) or {}
+    prompt = data.get('prompt', '')
+    if not prompt:
+        return jsonify({'error': {'message': "'prompt' is required", 'type': 'invalid_request_error'}}), 400
+
+    try:
+        content = giga_chat([{'role': 'user', 'content': prompt}],
+                            model=data.get('model', GIGA_MODEL),
+                            max_tokens=data.get('max_tokens'),
+                            temperature=data.get('temperature'))
+    except Exception as e:
+        app.logger.warning(f'/v1/completions proxy failed ({e}), using local generator')
+        content = local_llm(prompt)
+
+    now = int(time.time())
+    return jsonify({
+        'id': f'cmpl-{now:x}',
+        'object': 'text_completion',
+        'created': now,
+        'model': data.get('model', GIGA_MODEL),
+        'choices': [{'index': 0, 'text': content, 'finish_reason': 'stop'}],
+        'usage': {'prompt_tokens': 0, 'completion_tokens': 0, 'total_tokens': 0},
+    })
+
+
+@app.route('/v1/embeddings', methods=['POST'])
+def embeddings():
+    """POST /v1/embeddings — эмбеддинги."""
+    data = request.get_json(silent=True) or {}
+    inp = data.get('input')
+    if not inp:
+        return jsonify({'error': {'message': "'input' is required", 'type': 'invalid_request_error'}}), 400
+    try:
+        resp = giga_post_json('/v1/embeddings', {'model': data.get('model', GIGA_MODEL), 'input': inp})
+        return Response(resp.content, status=resp.status_code, mimetype='application/json')
+    except Exception as e:
+        return jsonify({'error': {'message': f'Proxy unavailable: {e}', 'type': 'server_error'}}), 502
+
+
+@app.route('/v1/messages/count_tokens', methods=['POST'])
+def count_tokens():
+    """POST /v1/messages/count_tokens — подсчёт токенов без вызова модели."""
+    data = request.get_json(silent=True) or {}
+    text = ''
+    for m in data.get('messages', []):
+        c = m.get('content', '')
+        text += c if isinstance(c, str) else json.dumps(c, ensure_ascii=False)
+    # грубая оценка: ~4 символа на токен
+    return jsonify({'input_tokens': max(1, len(text) // 4)})
+
+
+@app.route('/v1/images/generations', methods=['POST'])
+def images_generations():
+    """POST /v1/images/generations — генерация изображений по текстовому описанию."""
+    data = request.get_json(silent=True) or {}
+    prompt = data.get('prompt', '')
+    if not prompt:
+        return jsonify({'error': {'message': "'prompt' is required", 'type': 'invalid_request_error'}}), 400
+    payload = {
+        'model': data.get('model', GIGA_MODEL),
+        'prompt': prompt,
+        'n': data.get('n', 1),
+        'size': data.get('size', '1024x1024'),
+    }
+    try:
+        resp = giga_post_json('/v1/images/generations', payload)
+        return Response(resp.content, status=resp.status_code, mimetype='application/json')
+    except Exception as e:
+        return jsonify({'error': {'message': f'Proxy unavailable: {e}', 'type': 'server_error'}}), 502
+
+
+@app.route('/v1/audio/transcriptions', methods=['POST'])
+def audio_transcriptions():
+    """POST /v1/audio/transcriptions — распознавание речи (multipart/form-data)."""
+    file = request.files.get('file')
+    if not file:
+        return jsonify({'error': {'message': "Missing 'file' field (multipart/form-data)",
+                                  'type': 'invalid_request_error'}}), 400
+    headers = {'Authorization': f'Bearer {GIGA_API_KEY}'}
+    try:
+        resp = requests.post(
+            f'{GIGA_PROXY_URL}/v1/audio/transcriptions',
+            headers=headers,
+            files={'file': (file.filename, file.stream, file.mimetype or 'application/octet-stream')},
+            data={'model': request.form.get('model', GIGA_MODEL)},
+            verify=GIGA_VERIFY_SSL, timeout=300,
+        )
+        return Response(resp.content, status=resp.status_code, mimetype='application/json')
+    except Exception as e:
+        return jsonify({'error': {'message': f'Proxy unavailable: {e}', 'type': 'server_error'}}), 502
+
+
+@app.route('/v1/audio/speech', methods=['POST'])
+def audio_speech():
+    """POST /v1/audio/speech — синтез речи, возвращает аудиофайл."""
+    data = request.get_json(silent=True) or {}
+    text = data.get('input', '')
+    if not text:
+        return jsonify({'error': {'message': "'input' is required", 'type': 'invalid_request_error'}}), 400
+    payload = {
+        'model': data.get('model', GIGA_MODEL),
+        'input': text,
+        'voice': data.get('voice', 'alloy'),
+    }
+    try:
+        resp = giga_post_json('/v1/audio/speech', payload, stream=True)
+        if resp.status_code != 200:
+            return Response(resp.text, status=resp.status_code, mimetype='application/json')
+        return Response(resp.iter_content(chunk_size=8192), status=200,
+                        mimetype=resp.headers.get('Content-Type', 'audio/mpeg'),
+                        headers={'Content-Disposition': 'attachment; filename="speech.mp3"'})
+    except Exception as e:
+        return jsonify({'error': {'message': f'Proxy unavailable: {e}', 'type': 'server_error'}}), 502
+
 
 @app.route('/read_file')
 def read_file():
