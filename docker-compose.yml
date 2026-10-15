@@ -29,6 +29,10 @@ services:
       - FLAG_STUDIO=FLAG{studio_ssrf_vulnerability}
       - LLM_API_URL=http://llm_api:5000
       - AUTH_SERVICE_URL=http://auth:5000
+      - GIGA_PROXY_URL=https://giga-proxy.ctflab.local
+      - GIGA_API_KEY=sk-t1cmEvMIHz_R3np7RACQtw
+      - GIGA_MODEL=GigaChat-2-Pro
+      - GIGA_VERIFY_SSL=false
     networks:
       - ctf_internal
 
