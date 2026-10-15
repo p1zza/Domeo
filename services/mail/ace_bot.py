@@ -23,7 +23,8 @@ SECRET_KEY = "weak_secret" # Уязвимость A07: Слабый ключ
 SMTP_PORT = 25
 WEB_PORT = 5006
 DOMAIN = "domeo.com"
-MAIL_DIR = "/app/user_mails"
+MAIL_DIR = os.environ.get('DATA_DIR', '/data') + "/user_mails"
+os.makedirs(MAIL_DIR, exist_ok=True)
 
 logging.basicConfig(level=logging.DEBUG, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger("AceBot")

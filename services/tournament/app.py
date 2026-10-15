@@ -5,7 +5,8 @@ from flask import Flask, request, jsonify, g, render_template_string, make_respo
 
 app = Flask(__name__)
 FLAG = os.environ.get('FLAG_TOURNAMENT', 'FLAG{tournament_sqli_injection}')
-DATABASE = '/app/tournament.db'
+DATABASE = os.environ.get('DATA_DIR', '/data') + '/tournament.db'
+os.makedirs(os.path.dirname(DATABASE), exist_ok=True)
 AUTH_SERVICE_URL = os.environ.get('AUTH_SERVICE_URL', 'http://auth:5000')
 
 NAV_HTML = """

@@ -42,3 +42,5 @@ docker-compose*
 .DS_Store
 Thumbs.db
 ```
+# Общие данные сервисов (bind mount вне контейнеров)
+data/
