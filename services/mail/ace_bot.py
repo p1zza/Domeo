@@ -112,16 +112,32 @@ controller = Controller(handler, hostname='0.0.0.0', port=SMTP_PORT)
 # --- Web Interface (SSO Integrated) ---
 
 def verify_auth_token(token):
-    """Проверка токена через Auth Service или локально (если ключ известен)"""
+    """Проверка токена: сначала через Auth Service (/verify), затем локально.
+
+    Исправление бага: раньше токен проверялся только локальным секретом
+    "weak_secret", который НЕ совпадает с SECRET_KEY Auth-сервиса
+    ("weak_secret_key_123"), поэтому любой вход сразу выкидывало обратно
+    на страницу логина (редирект после login не работал).
+    """
+    if not token:
+        return None
+    # 1) Проверка через центральный Auth Service
     try:
-        # Попытка проверить локально (так как ключ слабый и общий)
-        # В реальной архитектуре можно делать запрос к auth_service/verify
-        data = jwt.decode(token, SECRET_KEY, algorithms=["HS256"])
-        return data
-    except jwt.ExpiredSignatureError:
-        return None
-    except jwt.InvalidTokenError:
-        return None
+        resp = requests.post(f"{AUTH_SERVICE_URL}/verify", json={"token": token}, timeout=5)
+        data = resp.json()
+        if data.get("valid"):
+            return data.get("payload") or {}
+    except Exception as e:
+        logger.warning(f"Auth Service недоступен ({e}), пробуем локальную проверку")
+    # 2) Фолбэк — локальная проверка известными слабыми ключами
+    for key in (SECRET_KEY, os.environ.get("SECRET_KEY", ""), "weak_secret_key_123"):
+        if not key:
+            continue
+        try:
+            return jwt.decode(token, key, algorithms=["HS256"])
+        except Exception:
+            continue
+    return None
 
 @app.route('/login', methods=['GET', 'POST'])
 def login():
@@ -238,10 +254,11 @@ def compose():
         
         try:
             # Отправка через локальный SMTP (localhost внутри контейнера)
-            with smtplib.SMTP('localhost', SMTP_PORT) as server:
-                server.send_message(msg)
+            with smtplib.SMTP('localhost', SMTP_PORT, timeout=10) as server:
+                server.sendmail(from_addr, [to_addr], msg.as_string())
             return redirect(url_for('inbox'))
         except Exception as e:
+            logger.error(f"Ошибка отправки письма: {e}")
             return f"Ошибка отправки: {str(e)}", 500
 
     return render_template_string(COMPOSE_TEMPLATE)

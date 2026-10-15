@@ -43,6 +43,11 @@ services:
       - ctf_internal
     depends_on:
       - auth
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import socket; socket.create_connection(('localhost', 25), 3)\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   web_dashboard:
     build: ./services/web_dashboard
