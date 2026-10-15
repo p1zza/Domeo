@@ -215,10 +215,23 @@ def create_group():
     
     group_id = f"group_{len(groups) + 1}"
     
-    # Path Traversal vulnerability - не проверяем путь
-    filename = file.filename
-    file_path = os.path.join(UPLOAD_DIR, filename)
+    # Path Traversal: имя файла из формы может содержать "../" и запись вне UPLOAD_DIR.
+    # Оставляем только базовое имя файла, проверяем расширение и разрешаем лишь .mp3 (для атаки).
+    filename = os.path.basename(file.filename.replace('\\', '/'))
+    if not filename.lower().endswith('.mp3'):
+        time_left = max(0, COMPETITION_INTERVAL - int(time.time() - competition_start))
+        return render_template_string(INDEX_HTML, active='studio', authenticated=True, username=username, 
+                                     groups=groups, time_left=time_left, last_winner=last_winner,
+                                     create_error="Только .mp3 файлы", create_success=None, comment_result="")
+    file_path = os.path.realpath(os.path.join(UPLOAD_DIR, filename))
+    if not file_path.startswith(os.path.realpath(UPLOAD_DIR) + os.sep):
+        time_left = max(0, COMPETITION_INTERVAL - int(time.time() - competition_start))
+        return render_template_string(INDEX_HTML, active='studio', authenticated=True, username=username, 
+                                     groups=groups, time_left=time_left, last_winner=last_winner,
+                                     create_error="Некорректное имя файла", create_success=None, comment_result="")
     file.save(file_path)
+    # Для отображения/раздачи используем безопасное имя
+    filename = os.path.basename(file_path)
     
     groups[group_id] = {
         'name': group_name,

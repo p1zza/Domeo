@@ -62,12 +62,31 @@ INDEX_HTML = NAV_HTML + """
 <p class="success">Авторизован как: <strong>{{ username }}</strong></p>
 <h3>Поиск групп</h3>
 <form method="GET" action="/search">
-    <input name="name" placeholder="Search group (SQLi vulnerable)">
+    <input name="name" id="name" value="{{ query or '' }}" placeholder="Название группы">
     <button type="submit">Search</button>
 </form>
 <h3>Результаты:</h3>
-<ul>{% for row in results %}<li>{{ row.name }}: {{ row.score }}</li>{% endfor %}</ul>
+{% if searched %}
+    {% if results %}
+    <ul>{% for row in results %}<li>{{ row['name'] }}: {{ row['score'] }}</li>{% endfor %}</ul>
+    {% else %}
+    <p class="error">Ничего не найдено.</p>
+    {% endif %}
+{% else %}
+<p style="color:#64748b">Введите название группы для поиска.</p>
 {% endif %}
+{% endif %}
+<script>
+// При сабмите переходим на /search с токеном в query, чтобы авторизация
+// работала и в браузерах, которые блокируют кросс-доменные куки (SameSite).
+document.querySelector('form[action="/search"]').addEventListener('submit', function(e) {
+    e.preventDefault();
+    var m = document.cookie.match(/(?:^|; )auth_token=([^;]*)/);
+    var token = m ? decodeURIComponent(m[1]) : '';
+    var name = encodeURIComponent(document.getElementById('name').value || '');
+    window.location.href = '/search?name=' + name + '&token=' + encodeURIComponent(token);
+});
+</script>
 """ + FOOTER_HTML
 
 def get_db():
@@ -104,34 +123,49 @@ def check_token(token):
         pass
     return False, None
 
+def render_page(authenticated, username, results=None, searched=False, query='', status=200):
+    html = render_template_string(
+        INDEX_HTML, active='tournament', authenticated=authenticated, username=username,
+        results=results or [], searched=searched, query=query)
+    return html, status
+
 @app.route('/')
 def index():
     token = request.args.get('token')
     if token:
         auth, username = check_token(token)
         if auth:
-            html = render_template_string(INDEX_HTML, active='tournament', authenticated=True, username=username, results=[])
-            resp = make_response(html)
+            html, status = render_page(True, username)
+            resp = make_response(html, status)
             resp.set_cookie('auth_token', token, samesite='Lax', path='/')
             return resp
     
     token = request.cookies.get('auth_token')
     auth, username = check_token(token)
-    return render_template_string(INDEX_HTML, active='tournament', authenticated=auth, username=username, results=[])
+    html, status = render_page(auth, username)
+    return html, status
 
 @app.route('/search')
 def search_groups():
-    token = request.cookies.get('auth_token') or request.headers.get('Authorization', '').replace('Bearer ', '')
+    # токен можно передать через ?token= или Authorization: Bearer (для API/автотестов)
+    token = (request.args.get('token')
+             or request.cookies.get('auth_token')
+             or request.headers.get('Authorization', '').replace('Bearer ', ''))
     auth, username = check_token(token)
     if not auth:
-        return render_template_string(INDEX_HTML, active='tournament', authenticated=False, username=None, results=[]), 401
+        html, status = render_page(False, None, searched=True, query=request.args.get('name', ''), status=401)
+        return html, status
     
     name = request.args.get('name', '')
     db = get_db()
     query = f"SELECT * FROM groups WHERE name LIKE '%{name}%'"
     cursor = db.execute(query)
-    rows = cursor.fetchall()
-    return render_template_string(INDEX_HTML, active='tournament', authenticated=True, username=username, results=rows)
+    rows = [dict(r) for r in cursor.fetchall()]
+    html, status = render_page(True, username, results=rows, searched=True, query=name)
+    resp = make_response(html, status)
+    if request.args.get('token'):
+        resp.set_cookie('auth_token', request.args.get('token'), samesite='Lax', path='/')
+    return resp
 
 @app.route('/flag')
 def get_flag():

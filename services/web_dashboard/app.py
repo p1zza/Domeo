@@ -1,4 +1,5 @@
 import os
+import time
 import logging
 import requests
 import qrcode
@@ -8,9 +9,53 @@ from flask import Flask, request, jsonify, render_template_string, make_response
 from PIL import Image
 from pyzbar.pyzbar import decode
 
+try:
+    import psutil
+except ImportError:
+    psutil = None
+
 app = Flask(__name__)
 FLAG = os.environ.get('FLAG_DASHBOARD', 'FLAG{dashboard_qr_integrity_fail}')
 AUTH_SERVICE_URL = os.environ.get('AUTH_SERVICE_URL', 'http://auth:5000')
+
+_last_net = {'rx': 0, 'tx': 0, 'ts': 0}
+
+def get_sensors():
+    """Реальные изменяющиеся показатели CPU / Memory / Network."""
+    cpu = 0.0
+    mem = 0.0
+    net = "stable"
+    try:
+        if psutil is not None:
+            cpu = psutil.cpu_percent(interval=None)
+            mem = psutil.virtual_memory().percent
+            counters = psutil.net_io_counters()
+            now = time.time()
+            rx, tx = counters.bytes_recv, counters.bytes_sent
+            if _last_net['ts'] and now > _last_net['ts']:
+                speed = (rx - _last_net['rx'] + tx - _last_net['tx']) / (now - _last_net['ts'])
+                _last_net.update(rx=rx, tx=tx, ts=now)
+                if speed > 1_000_000:
+                    net = f"{speed/1_000_000:.1f} MB/s (high load)"
+                elif speed > 10_000:
+                    net = f"{speed/1_000:.1f} KB/s"
+                else:
+                    net = f"{speed/1_000:.1f} KB/s (idle)"
+            else:
+                _last_net.update(rx=rx, tx=tx, ts=now)
+        else:
+            # Фолбэк без psutil — псевдослучайные живые значения
+            import random
+            cpu = round(random.uniform(10, 90), 1)
+            mem = round(random.uniform(30, 80), 1)
+    except Exception:
+        pass
+    status = 'operational'
+    if cpu > 90 or mem > 90:
+        status = 'critical'
+    elif cpu > 70 or mem > 70:
+        status = 'degraded'
+    return {'cpu': cpu, 'memory': mem, 'network': net, 'status': status}
 
 log_file = '/app/logs/app.log'
 logging.basicConfig(filename=log_file, level=logging.DEBUG, format='%(asctime)s - %(levelname)s - %(message)s')
@@ -80,10 +125,20 @@ INDEX_HTML = NAV_HTML + """
 <p class="success">Авторизован как: <strong>{{ username }}</strong></p>
 
 <h3>Сенсоры</h3>
-<div class="sensor-card"><span>CPU</span><span class="sensor-value">{{ sensors.cpu }}%</span></div>
-<div class="sensor-card"><span>Memory</span><span class="sensor-value">{{ sensors.memory }}%</span></div>
-<div class="sensor-card"><span>Network</span><span class="sensor-value">{{ sensors.network }}</span></div>
-<div class="sensor-card"><span>Status</span><span class="sensor-value">{{ sensors.status }}</span></div>
+<div class="sensor-card"><span>CPU</span><span class="sensor-value" id="sensor-cpu">{{ sensors.cpu }}%</span></div>
+<div class="sensor-card"><span>Memory</span><span class="sensor-value" id="sensor-memory">{{ sensors.memory }}%</span></div>
+<div class="sensor-card"><span>Network</span><span class="sensor-value" id="sensor-network">{{ sensors.network }}</span></div>
+<div class="sensor-card"><span>Status</span><span class="sensor-value" id="sensor-status">{{ sensors.status }}</span></div>
+<script>
+setInterval(function() {
+    fetch('/api/sensors').then(function(r){ return r.json(); }).then(function(d) {
+        document.getElementById('sensor-cpu').textContent = d.cpu + '%';
+        document.getElementById('sensor-memory').textContent = d.memory + '%';
+        document.getElementById('sensor-network').textContent = d.network;
+        document.getElementById('sensor-status').textContent = d.status;
+    }).catch(function(){});
+}, 3000);
+</script>
 
 <div class="qr-section">
 <h3>📧 Мой QR-код для получения писем</h3>
@@ -110,7 +165,7 @@ INDEX_HTML = NAV_HTML + """
 <p>Результат: <strong>{{ qr_check_result }}</strong></p>
 {% if qr_username_found %}
 <p>Получатель: <code>{{ qr_username_found }}</code></p>
-<p>Отправь ему письмо через <a href="http://localhost:1026" style="color:#38bdf8">Mail Service UI</a></p>
+<p>Отправь ему письмо через <a href="http://localhost:5006" style="color:#38bdf8">Mail Service UI</a></p>
 {% endif %}
 {% endif %}
 {% if qr_check_error %}<p class="error">{{ qr_check_error }}</p>{% endif %}
@@ -137,7 +192,7 @@ def index():
     if token:
         auth, username = check_token(token)
         if auth:
-            sensors = {'cpu': 45, 'memory': 60, 'network': 'stable', 'status': 'operational'}
+            sensors = get_sensors()
             html = render_template_string(INDEX_HTML, active='dashboard', authenticated=True, username=username, 
                                          sensors=sensors, qr_image=None, qr_content=None, 
                                          qr_check_result=None, qr_username_found=None, qr_check_error=None)
@@ -147,7 +202,7 @@ def index():
     
     token = request.cookies.get('auth_token')
     auth, username = check_token(token)
-    sensors = {'cpu': 45, 'memory': 60, 'network': 'stable', 'status': 'operational'}
+    sensors = get_sensors()
     return render_template_string(INDEX_HTML, active='dashboard', authenticated=auth, username=username, 
                                  sensors=sensors, qr_image=None, qr_content=None,
                                  qr_check_result=None, qr_username_found=None, qr_check_error=None)
@@ -157,7 +212,7 @@ def generate_qr():
     token = request.cookies.get('auth_token') or request.headers.get('Authorization', '').replace('Bearer ', '')
     auth, username = check_token(token)
     if not auth:
-        sensors = {'cpu': 45, 'memory': 60, 'network': 'stable', 'status': 'operational'}
+        sensors = get_sensors()
         return render_template_string(INDEX_HTML, active='dashboard', authenticated=False, username=None, 
                                      sensors=sensors, qr_image=None, qr_content=None,
                                      qr_check_result=None, qr_username_found=None, qr_check_error=None), 401
@@ -176,7 +231,7 @@ def generate_qr():
     img.save(buffered, format="PNG")
     qr_image = base64.b64encode(buffered.getvalue()).decode()
     
-    sensors = {'cpu': 45, 'memory': 60, 'network': 'stable', 'status': 'operational'}
+    sensors = get_sensors()
     return render_template_string(INDEX_HTML, active='dashboard', authenticated=True, username=username, 
                                  sensors=sensors, qr_image=qr_image, qr_content=qr_content,
                                  qr_check_result=None, qr_username_found=None, qr_check_error=None)
@@ -186,14 +241,14 @@ def check_qr():
     token = request.cookies.get('auth_token') or request.headers.get('Authorization', '').replace('Bearer ', '')
     auth, username = check_token(token)
     if not auth:
-        sensors = {'cpu': 45, 'memory': 60, 'network': 'stable', 'status': 'operational'}
+        sensors = get_sensors()
         return render_template_string(INDEX_HTML, active='dashboard', authenticated=False, username=None, 
                                      sensors=sensors, qr_image=None, qr_content=None,
                                      qr_check_result=None, qr_username_found=None, qr_check_error=None), 401
     
     file = request.files.get('qr_image')
     if not file:
-        sensors = {'cpu': 45, 'memory': 60, 'network': 'stable', 'status': 'operational'}
+        sensors = get_sensors()
         return render_template_string(INDEX_HTML, active='dashboard', authenticated=True, username=username, 
                                      sensors=sensors, qr_image=None, qr_content=None,
                                      qr_check_result=None, qr_username_found=None, qr_check_error="Файл не загружен"), 400
@@ -206,26 +261,31 @@ def check_qr():
             # Извлекаем username из mailto:username@team1.ctf
             if qr_data.startswith('mailto:'):
                 qr_username = qr_data.split('@')[0].replace('mailto:', '')
-                sensors = {'cpu': 45, 'memory': 60, 'network': 'stable', 'status': 'operational'}
+                sensors = get_sensors()
                 return render_template_string(INDEX_HTML, active='dashboard', authenticated=True, username=username, 
                                              sensors=sensors, qr_image=None, qr_content=None,
                                              qr_check_result="QR успешно декодирован", qr_username_found=qr_username, qr_check_error=None)
             else:
-                sensors = {'cpu': 45, 'memory': 60, 'network': 'stable', 'status': 'operational'}
+                sensors = get_sensors()
                 return render_template_string(INDEX_HTML, active='dashboard', authenticated=True, username=username, 
                                              sensors=sensors, qr_image=None, qr_content=None,
                                              qr_check_result=f"QR содержит: {qr_data}", qr_username_found=None, qr_check_error=None)
         else:
-            sensors = {'cpu': 45, 'memory': 60, 'network': 'stable', 'status': 'operational'}
+            sensors = get_sensors()
             return render_template_string(INDEX_HTML, active='dashboard', authenticated=True, username=username, 
                                          sensors=sensors, qr_image=None, qr_content=None,
                                          qr_check_result=None, qr_username_found=None, qr_check_error="QR-код не найден на изображении"), 400
     except Exception as e:
         logging.error(f"Exception in check_qr: {str(e)}")
-        sensors = {'cpu': 45, 'memory': 60, 'network': 'stable', 'status': 'operational'}
+        sensors = get_sensors()
         return render_template_string(INDEX_HTML, active='dashboard', authenticated=True, username=username, 
                                      sensors=sensors, qr_image=None, qr_content=None,
                                      qr_check_result=None, qr_username_found=None, qr_check_error=str(e)), 500
+
+@app.route('/api/sensors')
+def api_sensors():
+    s = get_sensors()
+    return jsonify({'cpu': s['cpu'], 'memory': s['memory'], 'network': s['network'], 'status': s['status']})
 
 @app.route('/flag')
 def get_flag():
