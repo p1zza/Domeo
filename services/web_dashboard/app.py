@@ -104,14 +104,17 @@ def get_sensors():
         status = 'degraded'
     return {'cpu': cpu, 'memory': mem, 'network': net, 'status': status}
 
-log_file = '/app/logs/app.log'
+DATA_DIR = os.environ.get('DATA_DIR', '/data')
+os.makedirs(DATA_DIR, exist_ok=True)
+
+log_file = os.path.join(DATA_DIR, 'app.log')
 logging.basicConfig(filename=log_file, level=logging.DEBUG, format='%(asctime)s - %(levelname)s - %(message)s')
 try:
     os.chmod(log_file, 0o666)
 except:
     pass
 
-QR_DIR = '/app/qr_codes'
+QR_DIR = os.path.join(DATA_DIR, 'qr_codes')
 os.makedirs(QR_DIR, exist_ok=True)
 
 NAV_HTML = """
