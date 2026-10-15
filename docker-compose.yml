@@ -1,4 +1,4 @@
-version: '3.8'
+volumes: {}
 
 services:
   auth:
@@ -18,8 +18,9 @@ services:
     environment:
       - FLAG_TOURNAMENT=FLAG{tournament_sqli_injection}
       - AUTH_SERVICE_URL=http://auth:5000
+      - DATA_DIR=/data/tournament
     volumes:
-      - shared_data:/data
+      - ./data:/data
     networks:
       - ctf_internal
 
@@ -45,8 +46,9 @@ services:
       - "2525:25"   # SMTP (мапим на 2525 хоста, чтобы не конфликтовать)
     environment:
       - AUTH_SERVICE_URL=http://auth:5000
+      - DATA_DIR=/data/mail
     volumes:
-      - shared_data:/data
+      - ./data:/data
     networks:
       - ctf_internal
     depends_on:
@@ -64,8 +66,9 @@ services:
     environment:
       - FLAG_DASHBOARD=FLAG{dashboard_qr_integrity_fail}
       - AUTH_SERVICE_URL=http://auth:5000
+      - DATA_DIR=/data/dashboard
     volumes:
-      - shared_data:/data
+      - ./data:/data
     networks:
       - ctf_internal
 
@@ -84,10 +87,3 @@ networks:
   ctf_internal:
     driver: bridge
 
-volumes:
-  shared_data:
-    driver: bind
-    driver_opts:
-      type: none
-      o: bind
-      device: ${PWD}/data
