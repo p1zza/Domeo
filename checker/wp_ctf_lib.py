@@ -27,6 +27,9 @@ HTTP_TIMEOUT = int(os.environ.get('DOMEO_HTTP_TIMEOUT', 10))
 
 STATE_FILE = os.environ.get('DOMEO_CHECKER_STATE', '/tmp/domeo_checker_state.json')
 
+# Фолбэк-пароль, если состояние (state file) было потеряно между запусками чекера
+FALLBACK_PASSWORD = os.environ.get('DOMEO_CHECKER_PASSWORD', 'Ch3ck3r_D0me0_P@ss!')
+
 PING_URLS = {
     'auth': f'http://{{host}}:{AUTH_PORT}/',
     'tournament': f'http://{{host}}:{TOURNAMENT_PORT}/',
@@ -109,37 +112,100 @@ class CheckMachine:
                 return token
         raise Exception('Could not obtain a valid admin JWT token')
 
-    def send_team_mail(self, to_addr, subject, body):
+    def register_user(self, username, password):
+        """Регистрирует нового пользователя в Auth-сервисе Domeo.
+        Если пользователь уже существует — выполняется логин под ним."""
+        session = requests.Session()
+
+        # Пробуем зарегистрироваться через форму /register
+        r = session.post(
+            f'{self.auth_url}/register',
+            data={'username': username, 'password': password},
+            timeout=HTTP_TIMEOUT,
+        )
+        self.checker.check_response(r, f'Cannot register user {username}')
+
+        m = re.search(r'<code>([\w\-\.]+)</code>', r.text)
+        if m:
+            token = m.group(1)
+            session.headers.update({'Authorization': f'Bearer {token}'})
+            session.cookies.set('auth_token', token, domain=self.host, path='/')
+            return session, token
+
+        # Пользователь уже существует — логинимся с известными паролями
+        candidates = []
+        saved = self._load_state().get(username, {})
+        for pwd in (saved.get('password'), password, FALLBACK_PASSWORD):
+            if pwd and pwd not in candidates:
+                candidates.append(pwd)
+
+        last_err = ''
+        for pwd in candidates:
+            r = session.post(
+                f'{self.auth_url}/login',
+                json={'username': username, 'password': pwd},
+                timeout=HTTP_TIMEOUT,
+            )
+            if r.status_code == 200 and r.json().get('success'):
+                token = r.json()['token']
+                session.headers.update({'Authorization': f'Bearer {token}'})
+                session.cookies.set('auth_token', token, domain=self.host, path='/')
+                return session, token
+            last_err = r.text[:200]
+
+        raise Exception(f'Cannot login as existing user {username}: {last_err}')
+
+    def mail_login(self, username, password):
+        """Логинится в веб-почте Domeo Mail под созданным пользователем."""
+        session = requests.Session()
+        r = session.post(
+            f'{self.mail_url}/login',
+            data={'username': username, 'password': password},
+            timeout=HTTP_TIMEOUT,
+            allow_redirects=False,
+        )
+        if r.status_code not in (200, 302):
+            raise Exception(f'Mail login failed: {r.status_code}')
+        token = session.cookies.get('auth_token')
+        if token:
+            session.headers.update({'Authorization': f'Bearer {token}'})
+        return session
+
+    def send_team_mail(self, from_addr, to_addr, subject, body):
         msg = MIMEMultipart()
-        msg['From'] = f'checker@{MAIL_DOMAIN}'
+        msg['From'] = from_addr
         msg['To'] = to_addr
         msg['Subject'] = subject
         msg.attach(MIMEText(body, 'plain'))
 
         with smtplib.SMTP(self.host, MAIL_SMTP_PORT, timeout=HTTP_TIMEOUT) as server:
-            server.sendmail(f'checker@{MAIL_DOMAIN}', [to_addr], msg.as_string())
+            server.sendmail(from_addr, [to_addr], msg.as_string())
 
     def put_flag(self, flag_id, flag, vuln=None):
         username = f'{flag_id}_{vuln}'
-        email_addr = f'{username}@{MAIL_DOMAIN}'
+        password = FALLBACK_PASSWORD
+        from_addr = f'{username}@{MAIL_DOMAIN}'
+        to_addr = f'{username}@{MAIL_DOMAIN}'
 
+        # 1. Регистрируем нового пользователя под этим стендом
+        #    (если пользователь уже есть — логинимся под ним)
+        self.register_user(username, password)
+
+        # 2. Отправляем письмо с флагом от имени этого пользователя на почту команды
         body = (
             f'Checker delivery. flag_id={flag_id}; vuln={vuln}\n'
             f'flag={flag}\n'
         )
         subject = f'Flag report {flag_id}'
+        self.send_team_mail(from_addr, to_addr, subject, body)
 
-        self.send_team_mail(email_addr, subject, body)
-
-        token = self.get_admin_token()
-        session = requests.Session()
-        session.headers.update({'Authorization': f'Bearer {token}'})
-        session.cookies.set('auth_token', token, domain=self.host, path='/')
-
+        # 3. Ждём доставки в почтовый ящик команды
+        session = self.mail_login(username, password)
         self._wait_for_mail(session, flag, timeout=30)
 
         self._save_state_entry(username, {
-            'email': email_addr,
+            'email': from_addr,
+            'password': password,
             'flag': flag,
             'flag_id': flag_id,
             'vuln': vuln,
@@ -184,10 +250,23 @@ class CheckMachine:
     def get_flag(self, flag_id, flag=None, vuln=None):
         username = f'{flag_id}_{vuln}'
 
-        token = self.get_admin_token()
-        session = requests.Session()
-        session.headers.update({'Authorization': f'Bearer {token}'})
-        session.cookies.set('auth_token', token, domain=self.host, path='/')
+        # Логинимся в почте под пользователем, созданным на этапе put
+        state = self._load_state().get(username, {})
+        candidates = []
+        for pwd in (state.get('password'), FALLBACK_PASSWORD):
+            if pwd and pwd not in candidates:
+                candidates.append(pwd)
+
+        session = None
+        last_err = None
+        for pwd in candidates:
+            try:
+                session = self.mail_login(username, pwd)
+                break
+            except Exception as e:
+                last_err = e
+        if session is None:
+            raise Exception(f'Cannot login to mailbox {username}: {last_err}')
 
         messages = self.read_inbox(session)
         for msg in messages:
