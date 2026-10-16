@@ -16,14 +16,13 @@ AUTH_SERVICE_URL = os.environ.get('AUTH_SERVICE_URL', 'http://auth:5000')
 _last_cpu = {'idle': 0, 'total': 0, 'ready': False}
 _last_net = {'rx': 0, 'tx': 0, 'ts': 0}
 
-
 def _read_cpu_percent():
     """CPU % по данным /proc/stat (без внешних зависимостей)."""
     try:
         with open('/proc/stat') as f:
             parts = f.readline().split()[1:]
         values = [int(x) for x in parts]
-        idle = values[3] + (values[4] if len(values) > 4 else 0)  # idle + iowait
+        idle = values[3] + (values[4] if len(values) > 4 else 0)
         total = sum(values)
         if _last_cpu['ready']:
             d_total = total - _last_cpu['total']
@@ -35,7 +34,6 @@ def _read_cpu_percent():
     except Exception:
         pass
     return None
-
 
 def _read_mem_percent():
     """Memory % по данным /proc/meminfo (без внешних зависимостей)."""
@@ -50,7 +48,6 @@ def _read_mem_percent():
         return round((1 - available / total) * 100.0, 1)
     except Exception:
         return None
-
 
 def _read_net_bytes():
     """Суммарные байты recv/sent по /proc/net/dev (без внешних зависимостей)."""
@@ -67,7 +64,6 @@ def _read_net_bytes():
         return rx, tx
     except Exception:
         return None
-
 
 def get_sensors():
     """Реальные изменяющиеся показатели CPU / Memory / Network."""
@@ -156,7 +152,8 @@ code { background: #0f172a; padding: 2px 6px; border-radius: 4px; font-size: 13p
     <a href="http://localhost:5002" class="{{ 'active' if active == 'tournament' else '' }}">Tournament</a>
     <a href="http://localhost:5003" class="{{ 'active' if active == 'studio' else '' }}">Studio</a>
     <a href="http://localhost:5004" class="{{ 'active' if active == 'dashboard' else '' }}">Dashboard</a>
-    <a href="http://localhost:5005" class="{{ 'active' if active == 'llm' else '' }}">LLM API</a>
+    <a href="http://localhost:5007" class="{{ 'active' if active == 'llm' else '' }}">LLM API</a>
+    <a href="http://localhost:5006" class="{{ 'active' if active == 'mail' else '' }}">Mail</a>
 </nav>
 <main>
 """
@@ -269,14 +266,12 @@ def generate_qr():
     
     qr_username = request.form.get('qr_username', username)
     
-    # Генерация QR-кода с содержимым mailto:username@team1.ctf
     qr_content = f"mailto:{qr_username}@team1.ctf"
     qr = qrcode.QRCode(version=1, box_size=10, border=5)
     qr.add_data(qr_content)
     qr.make(fit=True)
     img = qr.make_image(fill_color="black", back_color="white")
     
-    # Сохраняем в base64 для отображения
     buffered = io.BytesIO()
     img.save(buffered, format="PNG")
     qr_image = base64.b64encode(buffered.getvalue()).decode()
@@ -308,7 +303,6 @@ def check_qr():
         decoded_objects = decode(img)
         if decoded_objects:
             qr_data = decoded_objects[0].data.decode('utf-8')
-            # Извлекаем username из mailto:username@team1.ctf
             if qr_data.startswith('mailto:'):
                 qr_username = qr_data.split('@')[0].replace('mailto:', '')
                 sensors = get_sensors()

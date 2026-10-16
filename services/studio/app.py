@@ -1,4 +1,5 @@
 import os
+import json
 import time
 import threading
 import requests
@@ -9,14 +10,35 @@ FLAG = os.environ.get('FLAG_STUDIO', 'FLAG{studio_ssrf_vulnerability}')
 LLM_API_URL = os.environ.get('LLM_API_URL', 'http://llm_api:5000')
 AUTH_SERVICE_URL = os.environ.get('AUTH_SERVICE_URL', 'http://auth:5000')
 
-UPLOAD_DIR = '/app/uploads'
+DATA_DIR = os.environ.get('DATA_DIR', '/data/studio')
+UPLOAD_DIR = os.path.join(DATA_DIR, 'uploads')
+GROUPS_FILE = os.path.join(DATA_DIR, 'groups.json')
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
-groups = {
+DEFAULT_GROUPS = {
     'team1': {'name': 'Team 1', 'owner': 'system', 'votes': 0, 'file': None},
     'team2': {'name': 'Team 2', 'owner': 'system', 'votes': 0, 'file': None},
     'team3': {'name': 'Team 3', 'owner': 'system', 'votes': 0, 'file': None}
 }
+
+def load_groups():
+    try:
+        with open(GROUPS_FILE) as f:
+            data = json.load(f)
+        if isinstance(data, dict) and data:
+            return data
+    except (OSError, ValueError):
+        pass
+    return {k: dict(v) for k, v in DEFAULT_GROUPS.items()}
+
+def save_groups():
+    try:
+        with open(GROUPS_FILE, 'w') as f:
+            json.dump(groups, f, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
+
+groups = load_groups()
 
 competition_start = time.time()
 COMPETITION_INTERVAL = 600
@@ -33,6 +55,7 @@ def run_competition():
         for gid in groups:
             groups[gid]['votes'] = 0
         competition_start = time.time()
+        save_groups()
         print(f"Competition ended! Winner: {last_winner['name']} with {last_winner['votes']} votes")
 
 competition_thread = threading.Thread(target=run_competition, daemon=True)
@@ -81,7 +104,8 @@ audio { width: 100%; margin-top: 10px; }
     <a href="http://localhost:5002" class="{{ 'active' if active == 'tournament' else '' }}">Tournament</a>
     <a href="http://localhost:5003" class="{{ 'active' if active == 'studio' else '' }}">Studio</a>
     <a href="http://localhost:5004" class="{{ 'active' if active == 'dashboard' else '' }}">Dashboard</a>
-    <a href="http://localhost:5005" class="{{ 'active' if active == 'llm' else '' }}">LLM API</a>
+    <a href="http://localhost:5007" class="{{ 'active' if active == 'llm' else '' }}">LLM API</a>
+    <a href="http://localhost:5006" class="{{ 'active' if active == 'mail' else '' }}">Mail</a>
 </nav>
 <main>
 """
@@ -215,8 +239,6 @@ def create_group():
     
     group_id = f"group_{len(groups) + 1}"
     
-    # Path Traversal: имя файла из формы может содержать "../" и запись вне UPLOAD_DIR.
-    # Оставляем только базовое имя файла, проверяем расширение и разрешаем лишь .mp3 (для атаки).
     filename = os.path.basename(file.filename.replace('\\', '/'))
     if not filename.lower().endswith('.mp3'):
         time_left = max(0, COMPETITION_INTERVAL - int(time.time() - competition_start))
@@ -230,7 +252,6 @@ def create_group():
                                      groups=groups, time_left=time_left, last_winner=last_winner,
                                      create_error="Некорректное имя файла", create_success=None, comment_result="")
     file.save(file_path)
-    # Для отображения/раздачи используем безопасное имя
     filename = os.path.basename(file_path)
     
     groups[group_id] = {
@@ -239,6 +260,7 @@ def create_group():
         'votes': 0,
         'file': filename
     }
+    save_groups()
     
     time_left = max(0, COMPETITION_INTERVAL - int(time.time() - competition_start))
     return render_template_string(INDEX_HTML, active='studio', authenticated=True, username=username, 
@@ -257,6 +279,7 @@ def vote():
     team = request.form.get('team', '')
     if team in groups:
         groups[team]['votes'] += 1
+        save_groups()
     
     time_left = max(0, COMPETITION_INTERVAL - int(time.time() - competition_start))
     return render_template_string(INDEX_HTML, active='studio', authenticated=True, username=username, 

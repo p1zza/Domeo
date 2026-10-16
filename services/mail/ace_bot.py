@@ -1,4 +1,3 @@
-# services/mail/ace_bot.py
 import os
 import sys
 import time
@@ -17,9 +16,8 @@ from flask import Flask, render_template_string, request, redirect, url_for, ses
 import jwt
 from datetime import datetime, timedelta
 
-# Конфигурация
 AUTH_SERVICE_URL = os.environ.get('AUTH_SERVICE_URL', 'http://auth:5000')
-SECRET_KEY = "weak_secret" # Уязвимость A07: Слабый ключ
+SECRET_KEY = "weak_secret"
 SMTP_PORT = 25
 WEB_PORT = 5006
 DOMAIN = "domeo.com"
@@ -32,12 +30,10 @@ logger = logging.getLogger("AceBot")
 app = Flask(__name__)
 app.secret_key = SECRET_KEY
 
-# --- SMTP Handler ---
 class CustomHandler:
     async def handle_DATA(self, server, session, envelope):
         logger.info(f"Получено письмо от: {envelope.mail_from} для: {envelope.rcpt_tos}")
         
-        # Парсинг письма
         msg = email.message_from_string(envelope.content.decode('utf-8', errors='ignore'))
         subject = msg.get('Subject', 'Без темы')
         body = ""
@@ -55,7 +51,6 @@ class CustomHandler:
             except:
                 body = "Ошибка декодирования"
 
-        # Сохранение писем для получателей
         for rcpt in envelope.rcpt_tos:
             local_part = rcpt.split('@')[0]
             user_dir = os.path.join(MAIL_DIR, local_part)
@@ -73,8 +68,6 @@ class CustomHandler:
             
             logger.info(f"Письмо сохранено для {local_part}: {filepath}")
             
-            # --- ЛОГИКА БОТА "ТУЗ" ---
-            # Если письмо пришло на bot@domeo.com или содержит ссылку в теле
             if "http" in body:
                 urls = re.findall(r'http[s]?://\S+', body)
                 for url in urls:
@@ -87,13 +80,11 @@ class CustomHandler:
     def bot_visit_url(self, url):
         """Бот переходит по ссылке с АДМИНСКИМ билетом"""
         try:
-            # Генерируем админский токен (симуляция)
             admin_payload = {
                 'user_id': 'admin_bot',
                 'role': 'admin',
                 'exp': datetime.utcnow() + timedelta(hours=1)
             }
-            # Уязвимость: используем тот же слабый ключ или硬коженный секрет
             admin_token = jwt.encode(admin_payload, SECRET_KEY, algorithm='HS256')
             
             headers = {
@@ -110,8 +101,6 @@ class CustomHandler:
 handler = CustomHandler()
 controller = Controller(handler, hostname='0.0.0.0', port=SMTP_PORT)
 
-# --- Web Interface (SSO Integrated) ---
-
 def verify_auth_token(token):
     """Проверка токена: сначала через Auth Service (/verify), затем локально.
 
@@ -122,7 +111,6 @@ def verify_auth_token(token):
     """
     if not token:
         return None
-    # 1) Проверка через центральный Auth Service
     try:
         resp = requests.post(f"{AUTH_SERVICE_URL}/verify", json={"token": token}, timeout=5)
         data = resp.json()
@@ -130,7 +118,6 @@ def verify_auth_token(token):
             return data.get("payload") or {}
     except Exception as e:
         logger.warning(f"Auth Service недоступен ({e}), пробуем локальную проверку")
-    # 2) Фолбэк — локальная проверка известными слабыми ключами
     for key in (SECRET_KEY, os.environ.get("SECRET_KEY", ""), "weak_secret_key_123"):
         if not key:
             continue
@@ -150,7 +137,6 @@ def login():
         if not username or not password:
             error = "Введите логин и пароль"
         else:
-            # Запрос к центральному Auth Service
             try:
                 resp = requests.post(
                     f"{AUTH_SERVICE_URL}/login",
@@ -188,7 +174,6 @@ def inbox():
     if 'token' not in session:
         return redirect(url_for('login'))
     
-    # Дополнительная проверка токена (опционально)
     user_data = verify_auth_token(session['token'])
     if not user_data:
         session.clear()
@@ -206,7 +191,6 @@ def inbox():
             try:
                 with open(fpath, 'r') as f:
                     content = f.read()
-                    # Простой парсинг заголовков
                     headers = {}
                     body_start = False
                     body = ""
@@ -254,7 +238,6 @@ def compose():
         msg.attach(MIMEText(body, 'plain'))
         
         try:
-            # Отправка через локальный SMTP (localhost внутри контейнера)
             with smtplib.SMTP('localhost', SMTP_PORT, timeout=10) as server:
                 server.sendmail(from_addr, [to_addr], msg.as_string())
             return redirect(url_for('inbox'))
@@ -356,10 +339,8 @@ COMPOSE_TEMPLATE = """
 """
 
 if __name__ == '__main__':
-    # Запуск SMTP сервера в потоке
     controller.start()
     logger.info(f"SMTP сервер запущен на порту {SMTP_PORT}")
     
-    # Запуск Web интерфейса
     logger.info(f"Web интерфейс запущен на порту {WEB_PORT}")
     app.run(host='0.0.0.0', port=WEB_PORT, debug=False)
