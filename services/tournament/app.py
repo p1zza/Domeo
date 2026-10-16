@@ -44,7 +44,8 @@ code { background: #0f172a; padding: 2px 6px; border-radius: 4px; font-size: 13p
     <a href="http://localhost:5002" class="{{ 'active' if active == 'tournament' else '' }}">Tournament</a>
     <a href="http://localhost:5003" class="{{ 'active' if active == 'studio' else '' }}">Studio</a>
     <a href="http://localhost:5004" class="{{ 'active' if active == 'dashboard' else '' }}">Dashboard</a>
-    <a href="http://localhost:5005" class="{{ 'active' if active == 'llm' else '' }}">LLM API</a>
+    <a href="http://localhost:5007" class="{{ 'active' if active == 'llm' else '' }}">LLM API</a>
+    <a href="http://localhost:5006" class="{{ 'active' if active == 'mail' else '' }}">Mail</a>
 </nav>
 <main>
 """
@@ -148,7 +149,6 @@ def index():
 
 @app.route('/search')
 def search_groups():
-    # токен можно передать через ?token= или Authorization: Bearer (для API/автотестов)
     token = (request.args.get('token')
              or request.cookies.get('auth_token')
              or request.headers.get('Authorization', '').replace('Bearer ', ''))

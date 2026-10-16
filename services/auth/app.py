@@ -45,7 +45,8 @@ code { background: #0f172a; padding: 2px 6px; border-radius: 4px; font-size: 13p
     <a href="http://localhost:5002" class="{{ 'active' if active == 'tournament' else '' }}">Tournament</a>
     <a href="http://localhost:5003" class="{{ 'active' if active == 'studio' else '' }}">Studio</a>
     <a href="http://localhost:5004" class="{{ 'active' if active == 'dashboard' else '' }}">Dashboard</a>
-    <a href="http://localhost:5005" class="{{ 'active' if active == 'llm' else '' }}">LLM API</a>
+    <a href="http://localhost:5007" class="{{ 'active' if active == 'llm' else '' }}">LLM API</a>
+    <a href="http://localhost:5006" class="{{ 'active' if active == 'mail' else '' }}">Mail</a>
 </nav>
 <main>
 """
@@ -86,7 +87,7 @@ function activateAll() {
         "http://localhost:5002/?token=" + token,
         "http://localhost:5003/?token=" + token,
         "http://localhost:5004/?token=" + token,
-        "http://localhost:5005/?token=" + token
+        "http://localhost:5007/?token=" + token
     ];
     services.forEach(function(url) {
         var img = new Image();
@@ -116,7 +117,6 @@ def register():
 
 @app.route('/login', methods=['POST'])
 def login():
-    # Поддержка и form-data, и JSON
     if request.is_json:
         data = request.get_json()
         username = data.get('username', '')
@@ -131,12 +131,10 @@ def login():
     if username in users_db and users_db[username]['password'] == password:
         payload = {'username': username, 'role': users_db[username]['role']}
         token = jwt.encode(payload, SECRET_KEY, algorithm='HS256')
-        # Если запрос JSON (от API), возвращаем JSON
         if request.is_json:
             return jsonify({'success': True, 'token': token, 'username': username})
         return render_template_string(SUCCESS_HTML, active='auth', token=token)
     
-    # Если запрос JSON (от API), возвращаем JSON с ошибкой
     if request.is_json:
         return jsonify({'success': False, 'error': 'Invalid credentials'}), 401
     
