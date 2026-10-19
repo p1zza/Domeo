@@ -1,5 +1,4 @@
 import os
-import socket
 import time
 import logging
 import requests
@@ -12,15 +11,15 @@ from pyzbar.pyzbar import decode
 
 app = Flask(__name__)
 
-# Базовый адрес для межсервисных кнопок навигации ({{ base_url }}/500x).
-# Определяется автоматически при запуске контейнера: host.docker.internal
-# резолвится в IP машины-хоста, где docker-compose опубликовал порты 5001-5007
-# (в данном случае http://10.63.0.51). Никакой ручной настройки не требуется.
-try:
-    BASE_HOST = socket.gethostbyname('host.docker.internal')
-except OSError:
-    BASE_HOST = socket.gethostbyname(socket.gethostname())
-base_url = f'http://{BASE_HOST}'
+# Базовый адрес для межсервисных кнопок навигации.
+# Определяется автоматически из Host-заголовка запроса клиента: если открыть
+# сервис по http://10.63.0.51:5001, кнопки поведут на http://10.63.0.51/5002 и т.д.
+def inject_base_url():
+    host = request.headers.get('X-Forwarded-Host') or request.host
+    host = host.split(':')[0]  # отбрасываем порт текущего сервиса
+    return {'base_url': 'http://' + host}
+
+app.context_processor(inject_base_url)
 
 FLAG = os.environ.get('FLAG_DASHBOARD', 'FLAG{dashboard_qr_integrity_fail}')
 AUTH_SERVICE_URL = os.environ.get('AUTH_SERVICE_URL', 'http://auth:5000')

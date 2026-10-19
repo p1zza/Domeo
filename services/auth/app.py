@@ -1,19 +1,18 @@
 import os
-import socket
 import jwt
 from flask import Flask, request, jsonify, render_template_string, make_response
 
 app = Flask(__name__)
 
-# Базовый адрес для межсервисных кнопок навигации ({{ base_url }}/500x).
-# Определяется автоматически при запуске контейнера: host.docker.internal
-# резолвится в IP машины-хоста, где docker-compose опубликовал порты 5001-5007
-# (в данном случае http://10.63.0.51). Никакой ручной настройки не требуется.
-try:
-    BASE_HOST = socket.gethostbyname('host.docker.internal')
-except OSError:
-    BASE_HOST = socket.gethostbyname(socket.gethostname())
-base_url = f'http://{BASE_HOST}'
+# Базовый адрес для межсервисных кнопок навигации.
+# Определяется автоматически из Host-заголовка запроса клиента: если открыть
+# сервис по http://10.63.0.51:5001, кнопки поведут на http://10.63.0.51/5002 и т.д.
+def inject_base_url():
+    host = request.headers.get('X-Forwarded-Host') or request.host
+    host = host.split(':')[0]  # отбрасываем порт текущего сервиса
+    return {'base_url': 'http://' + host}
+
+app.context_processor(inject_base_url)
 
 SECRET_KEY = os.environ.get('SECRET_KEY', 'weak_secret_key_123')
 FLAG = os.environ.get('FLAG_AUTH', 'FLAG{auth_service_weak_jwt}')
