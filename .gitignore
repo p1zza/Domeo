@@ -44,3 +44,6 @@ Thumbs.db
 ```
 # Общие данные сервисов (bind mount вне контейнеров)
 data/
+сhecker/*
+checker/checker.py
+checker/domeo_lib.py

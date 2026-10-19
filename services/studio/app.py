@@ -2,10 +2,18 @@ import os
 import json
 import time
 import threading
+import socket
 import requests
 from flask import Flask, request, jsonify, render_template_string, make_response, send_from_directory
 
 app = Flask(__name__)
+def inject_base_url():
+    host = request.headers.get('X-Forwarded-Host') or request.host
+    host = host.split(':')[0]  # отбрасываем порт текущего сервиса
+    return {'base_url': 'http://' + host}
+
+app.context_processor(inject_base_url)
+
 FLAG = os.environ.get('FLAG_STUDIO', 'FLAG{studio_ssrf_vulnerability}')
 LLM_API_URL = os.environ.get('LLM_API_URL', 'http://llm_api:5000')
 AUTH_SERVICE_URL = os.environ.get('AUTH_SERVICE_URL', 'http://auth:5000')
@@ -100,12 +108,12 @@ audio { width: 100%; margin-top: 10px; }
 <body>
 <nav>
     <span class="brand">🔐 CTF Domeo</span>
-    <a href="http://localhost:5001" class="{{ 'active' if active == 'auth' else '' }}">Auth</a>
-    <a href="http://localhost:5002" class="{{ 'active' if active == 'tournament' else '' }}">Tournament</a>
-    <a href="http://localhost:5003" class="{{ 'active' if active == 'studio' else '' }}">Studio</a>
-    <a href="http://localhost:5004" class="{{ 'active' if active == 'dashboard' else '' }}">Dashboard</a>
-    <a href="http://localhost:5007" class="{{ 'active' if active == 'llm' else '' }}">LLM API</a>
-    <a href="http://localhost:5006" class="{{ 'active' if active == 'mail' else '' }}">Mail</a>
+    <a href="{{ base_url }}:5001" class="{{ 'active' if active == 'auth' else '' }}">Auth</a>
+    <a href="{{ base_url }}:5002" class="{{ 'active' if active == 'tournament' else '' }}">Tournament</a>
+    <a href="{{ base_url }}:5003" class="{{ 'active' if active == 'studio' else '' }}">Studio</a>
+    <a href="{{ base_url }}:5004" class="{{ 'active' if active == 'dashboard' else '' }}">Dashboard</a>
+    <a href="{{ base_url }}:5007" class="{{ 'active' if active == 'llm' else '' }}">LLM API</a>
+    <a href="{{ base_url }}:5006" class="{{ 'active' if active == 'mail' else '' }}">Mail</a>
 </nav>
 <main>
 """
@@ -119,7 +127,7 @@ FOOTER_HTML = """
 INDEX_HTML = NAV_HTML + """
 <h2>Recording Studio</h2>
 {% if not authenticated %}
-<p class="error">Требуется авторизация. Войди через <a href="http://localhost:5001" style="color:#38bdf8">Auth Service</a></p>
+<p class="error">Требуется авторизация. Войди через <a href="{{ base_url }}:5001" style="color:#38bdf8">Auth Service</a></p>
 {% else %}
 <p class="success">Авторизован как: <strong>{{ username }}</strong></p>
 
