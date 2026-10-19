@@ -1,9 +1,21 @@
 import os
+import socket
 import sqlite3
 import requests
 from flask import Flask, request, jsonify, g, render_template_string, make_response
 
 app = Flask(__name__)
+
+# Базовый адрес для межсервисных кнопок навигации ({{ base_url }}/500x).
+# Определяется автоматически при запуске контейнера: host.docker.internal
+# резолвится в IP машины-хоста, где docker-compose опубликовал порты 5001-5007
+# (в данном случае http://10.63.0.51). Никакой ручной настройки не требуется.
+try:
+    BASE_HOST = socket.gethostbyname('host.docker.internal')
+except OSError:
+    BASE_HOST = socket.gethostbyname(socket.gethostname())
+base_url = f'http://{BASE_HOST}'
+
 FLAG = os.environ.get('FLAG_TOURNAMENT', 'FLAG{tournament_sqli_injection}')
 DATABASE = os.environ.get('DATA_DIR', '/data') + '/tournament.db'
 os.makedirs(os.path.dirname(DATABASE), exist_ok=True)
@@ -40,12 +52,12 @@ code { background: #0f172a; padding: 2px 6px; border-radius: 4px; font-size: 13p
 <body>
 <nav>
     <span class="brand"> CTF Domeo</span>
-    <a href="http://localhost:5001" class="{{ 'active' if active == 'auth' else '' }}">Auth</a>
-    <a href="http://localhost:5002" class="{{ 'active' if active == 'tournament' else '' }}">Tournament</a>
-    <a href="http://localhost:5003" class="{{ 'active' if active == 'studio' else '' }}">Studio</a>
-    <a href="http://localhost:5004" class="{{ 'active' if active == 'dashboard' else '' }}">Dashboard</a>
-    <a href="http://localhost:5007" class="{{ 'active' if active == 'llm' else '' }}">LLM API</a>
-    <a href="http://localhost:5006" class="{{ 'active' if active == 'mail' else '' }}">Mail</a>
+    <a href="{{ base_url }}/5001" class="{{ 'active' if active == 'auth' else '' }}">Auth</a>
+    <a href="{{ base_url }}/5002" class="{{ 'active' if active == 'tournament' else '' }}">Tournament</a>
+    <a href="{{ base_url }}/5003" class="{{ 'active' if active == 'studio' else '' }}">Studio</a>
+    <a href="{{ base_url }}/5004" class="{{ 'active' if active == 'dashboard' else '' }}">Dashboard</a>
+    <a href="{{ base_url }}/5007" class="{{ 'active' if active == 'llm' else '' }}">LLM API</a>
+    <a href="{{ base_url }}/5006" class="{{ 'active' if active == 'mail' else '' }}">Mail</a>
 </nav>
 <main>
 """
@@ -59,7 +71,7 @@ FOOTER_HTML = """
 INDEX_HTML = NAV_HTML + """
 <h2>Tournament</h2>
 {% if not authenticated %}
-<p class="error">Требуется авторизация. Войди через <a href="http://localhost:5001" style="color:#38bdf8">Auth Service</a></p>
+<p class="error">Требуется авторизация. Войди через <a href="{{ base_url }}/5001" style="color:#38bdf8">Auth Service</a></p>
 {% else %}
 <p class="success">Авторизован как: <strong>{{ username }}</strong></p>
 <h3>Поиск групп</h3>
