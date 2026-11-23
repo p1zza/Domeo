@@ -51,7 +51,6 @@ code { background: #0f172a; padding: 2px 6px; border-radius: 4px; font-size: 13p
     <a href="{{ base_url }}:5002" class="{{ 'active' if active == 'tournament' else '' }}">Tournament</a>
     <a href="{{ base_url }}:5003" class="{{ 'active' if active == 'studio' else '' }}">Studio</a>
     <a href="{{ base_url }}:5004" class="{{ 'active' if active == 'dashboard' else '' }}">Dashboard</a>
-    <a href="{{ base_url }}:5007" class="{{ 'active' if active == 'llm' else '' }}">LLM API</a>
     <a href="{{ base_url }}:5006" class="{{ 'active' if active == 'mail' else '' }}">Mail</a>
 </nav>
 <main>

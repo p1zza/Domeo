@@ -15,7 +15,6 @@ def inject_base_url():
 app.context_processor(inject_base_url)
 
 FLAG = os.environ.get('FLAG_STUDIO', 'FLAG{studio_ssrf_vulnerability}')
-LLM_API_URL = os.environ.get('LLM_API_URL', 'http://llm_api:5000')
 AUTH_SERVICE_URL = os.environ.get('AUTH_SERVICE_URL', 'http://auth:5000')
 
 DATA_DIR = os.environ.get('DATA_DIR', '/data/studio')
@@ -112,7 +111,6 @@ audio { width: 100%; margin-top: 10px; }
     <a href="{{ base_url }}:5002" class="{{ 'active' if active == 'tournament' else '' }}">Tournament</a>
     <a href="{{ base_url }}:5003" class="{{ 'active' if active == 'studio' else '' }}">Studio</a>
     <a href="{{ base_url }}:5004" class="{{ 'active' if active == 'dashboard' else '' }}">Dashboard</a>
-    <a href="{{ base_url }}:5007" class="{{ 'active' if active == 'llm' else '' }}">LLM API</a>
     <a href="{{ base_url }}:5006" class="{{ 'active' if active == 'mail' else '' }}">Mail</a>
 </nav>
 <main>
